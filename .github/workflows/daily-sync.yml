@@ -1,0 +1,39 @@
+# Daily Bellhaven sync. Builds the review queue; never writes to the CRM.
+# The decision store (state/sync.db) is committed back so the next run, and
+# the reviewer's local app after a `git pull`, both know what was decided.
+name: daily-bellhaven-sync
+
+on:
+  schedule:
+    - cron: "0 11 * * *"   # 11:00 UTC = 6 AM Eastern / 3 AM Pacific (standard time)
+  workflow_dispatch: {}
+
+concurrency:
+  group: bellhaven-sync     # never two runs against the same decision store
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+      - name: Scrape, match, queue proposals
+        env:
+          BELLHAVEN_TOKEN: ${{ secrets.BELLHAVEN_TOKEN }}
+        run: python sync.py
+      - name: Save scrape output and decision store
+        run: |
+          git config user.name "bellhaven-sync-bot"
+          git config user.email "bellhaven-sync-bot@users.noreply.github.com"
+          git add data/locations.json data/locations.csv state/sync.db
+          git diff --cached --quiet || git commit -m "daily sync $(date -u +%F)"
+          git push

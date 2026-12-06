@@ -1,0 +1,5 @@
+# Alternative to the GitHub Actions workflow: run on the reviewer's machine so
+# the pipeline and the review app share state/sync.db directly.
+# Install with: crontab deploy/crontab.txt  (edit the path first)
+# 6:00 AM local time every day. flock stops overlapping runs.
+0 6 * * * cd /path/to/bellhaven-sync && BELLHAVEN_TOKEN="$(cat ~/.bellhaven_token)" /usr/bin/flock -n /tmp/bellhaven-sync.lock python3 sync.py >> state/sync.log 2>&1
