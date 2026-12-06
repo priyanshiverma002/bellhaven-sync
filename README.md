@@ -245,7 +245,24 @@ Two options are included. Use one.
 * `.github/workflows/daily-sync.yml` runs at 11:00 UTC (6 AM Eastern), runs the
   tests first, then commits `state/sync.db` and the scrape output back to the
   repo so decisions persist between runs. The reviewer pulls before opening
-  the app. It needs a `BELLHAVEN_TOKEN` repository secret.
+  the app. It needs a `BELLHAVEN_TOKEN` repository secret
+  (Settings, Secrets and variables, Actions). Without the secret the workflow
+  still runs the tests and skips the CRM steps with a notice.
+
+With the GitHub Actions option the decision store lives in the repo, so the
+reviewer's decisions have to go back into it too, or the next scheduled run
+will not know about local rejections:
+
+```bash
+git pull                      # get the latest queue
+python review_app.py          # review, approve, reject
+git add state/sync.db && git commit -m "review decisions" && git push
+```
+
+Approved items would not come back anyway, because the CRM no longer differs
+from the website once they are written. Rejected items are the ones that need
+the pushed store. For a single reviewer the cron option avoids this step
+entirely, which is why it is listed first.
 
 > [!NOTE]
 > Either way the schedule only fills the queue. A person still approves every

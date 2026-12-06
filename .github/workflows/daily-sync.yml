@@ -26,11 +26,26 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
+      # Forks and fresh clones have no token. Skip the CRM steps with a
+      # notice instead of failing the whole run.
+      - name: Check for CRM token
+        id: token
+        env:
+          BELLHAVEN_TOKEN: ${{ secrets.BELLHAVEN_TOKEN }}
+        run: |
+          if [ -n "$BELLHAVEN_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::BELLHAVEN_TOKEN secret is not set; tests ran, CRM sync skipped."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Scrape, match, queue proposals
+        if: steps.token.outputs.present == 'true'
         env:
           BELLHAVEN_TOKEN: ${{ secrets.BELLHAVEN_TOKEN }}
         run: python sync.py
       - name: Save scrape output and decision store
+        if: steps.token.outputs.present == 'true'
         run: |
           git config user.name "bellhaven-sync-bot"
           git config user.email "bellhaven-sync-bot@users.noreply.github.com"
