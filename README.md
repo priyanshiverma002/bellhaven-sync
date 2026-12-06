@@ -1,12 +1,42 @@
+<div align="center">
+
 # bellhaven-sync
 
-A daily pipeline that keeps a CRM's records for Bellhaven Senior Living in line
-with the Bellhaven public website. It scrapes every community from the site,
-matches each one to a CRM account, and turns every difference into a proposed
-change. A reviewer approves or rejects each proposal in a small local web app.
-Nothing is written to the CRM until someone clicks Approve.
+**Keep a CRM's Bellhaven Senior Living records in line with the Bellhaven website, with a person approving every change.**
+
+[![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Flask](https://img.shields.io/badge/review%20app-Flask-000000?logo=flask&logoColor=white)](https://flask.palletsprojects.com/)
+[![Tests](https://img.shields.io/badge/tests-23%20passing-2ea44f?logo=pytest&logoColor=white)](tests/)
+[![SQLite](https://img.shields.io/badge/state-SQLite-003B57?logo=sqlite&logoColor=white)](store.py)
+[![Schedule](https://img.shields.io/badge/schedule-daily-2088FF?logo=githubactions&logoColor=white)](.github/workflows/daily-sync.yml)
+
+</div>
+
+A daily pipeline that scrapes every community from the Bellhaven public
+website, matches each one to a CRM account, and turns every difference into a
+proposed change. A reviewer approves or rejects each proposal in a small local
+web app. Nothing is written to the CRM until someone clicks Approve.
 
 Built for the Clipboard Health analyst take-home.
+
+> [!IMPORTANT]
+> The pipeline is read-only on the CRM. The only code path that writes is the
+> Approve button in the review app, and it re-checks the CRM before every write.
+
+## Contents
+
+- [Requirements covered](#requirements-covered)
+- [How it fits together](#how-it-fits-together)
+- [Setup](#setup)
+- [Running it](#running-it)
+- [Results on the sandbox CRM](#results-on-the-sandbox-crm)
+- [Matching](#matching)
+- [Proposal kinds](#proposal-kinds)
+- [Safety and idempotency](#safety-and-idempotency)
+- [Scheduling](#scheduling)
+- [Judgment calls](#judgment-calls)
+- [Assumptions and trade-offs](#assumptions-and-trade-offs)
+- [What I would do next](#what-i-would-do-next)
 
 ## Requirements covered
 
@@ -22,18 +52,23 @@ Built for the Clipboard Health analyst take-home.
 
 ## How it fits together
 
-```
-website ──> scraper.py ──> data/locations.json
-                                  │
-CRM API ──> crm_client.py ────────┤
-                                  v
-                            matcher.py  (pure function, no network)
-                                  │
-                                  v
-          sync.py ──> store.py (SQLite: state/sync.db, one row per proposal)
-                                  │
-                                  v
-                review_app.py (Approve / Reject) ──> apply.py ──> CRM API
+```mermaid
+flowchart LR
+    W([Bellhaven website]):::src --> S[scraper.py]
+    C([CRM REST API]):::src --> K[crm_client.py]
+    S --> L[(data/locations.json)]
+    L --> M{{matcher.py<br/>pure logic, no network}}
+    K --> M
+    M --> Y[sync.py]
+    Y --> D[(state/sync.db<br/>one row per proposal)]
+    D --> R[review_app.py<br/>Approve / Reject]:::human
+    R -->|Approve| A[apply.py<br/>drift + SOP checks]
+    A -->|write| C
+
+    classDef src fill:#ddf4ff,stroke:#0969da,color:#0a3069
+    classDef human fill:#dafbe1,stroke:#1a7f37,color:#044f1e
+    style M fill:#fbefff,stroke:#8250df,color:#3e1f79
+    style A fill:#fff8c5,stroke:#9a6700,color:#4d2d00
 ```
 
 | File | What it does |
@@ -57,8 +92,12 @@ cd bellhaven-sync
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-export BELLHAVEN_TOKEN=your_crm_api_token   # personal token from the exercise page, never committed
+export BELLHAVEN_TOKEN=your_crm_api_token   # personal token from the exercise page
 ```
+
+> [!CAUTION]
+> The token is read only from the environment. It is not stored anywhere in
+> this repository; keep it out of commits.
 
 ## Running it
 
@@ -70,9 +109,10 @@ python sync.py --no-scrape   # same, reusing data/locations.json
 python review_app.py         # open http://127.0.0.1:5050
 ```
 
-The review app also has a "Run pipeline" button that does the same thing as
-`python sync.py`. Set `BELLHAVEN_DB` to point the decision store somewhere
-other than `state/sync.db`.
+> [!TIP]
+> The review app also has a "Run pipeline" button that does the same thing as
+> `python sync.py`. Set `BELLHAVEN_DB` to point the decision store somewhere
+> other than `state/sync.db`.
 
 Each proposal card shows the website record, the CRM record, the match score
 and the signals behind it, the exact fields that will change, and any caveats.
@@ -92,6 +132,15 @@ the pipeline produces 16 confident matches and 29 proposals:
 | Change of ownership (`chow`) | 3 |
 | Not on website (`stale`) | 2 |
 
+```mermaid
+pie showData title 29 proposals by kind
+    "Needs fix" : 13
+    "Duplicate" : 7
+    "Not in CRM" : 4
+    "Change of ownership" : 3
+    "Not on website" : 2
+```
+
 ## Matching
 
 Addresses are normalised on both sides before comparing: case, punctuation,
@@ -110,10 +159,11 @@ duplicate, and not already handed over through `chow_current_account`.
 | Same zip | 10 |
 | Name similarity of 0.6 or higher | up to 20 |
 
-An account becomes a candidate at 50 points, and only if at least one tie is
-physical or personal (address, phone or administrator). A name match alone is
-never enough. The CRM has unrelated facilities with the same names: there is
-an Amberly Manor in Colorado Springs, while Bellhaven's is in Hudson, OH.
+> [!NOTE]
+> An account becomes a candidate at 50 points, and only if at least one tie is
+> physical or personal (address, phone or administrator). A name match alone is
+> never enough. The CRM has unrelated facilities with the same names: there is
+> an Amberly Manor in Colorado Springs, while Bellhaven's is in Hudson, OH.
 
 When several live accounts match one location, they are the same facility.
 The survivor is the record billing and sales already use, ranked by: revenue
@@ -149,6 +199,22 @@ value is left alone.
 
 ## Safety and idempotency
 
+Every proposal moves through these states in `state/sync.db`:
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> pending: sync.py finds a change
+    pending --> applied: Approve, write succeeds
+    pending --> rejected: Reject
+    pending --> failed: Approve, CRM drifted or write errored
+    failed --> applied: Retry
+    pending --> obsolete: a later run no longer produces it
+    obsolete --> pending: it comes back
+    applied --> [*]
+    rejected --> [*]
+```
+
 * **Writes only on approval.** `sync.py` only reads the CRM. `apply.py` runs
   only from the Approve button.
 * **Stable proposal keys.** A key is a hash of the proposal kind and the exact
@@ -181,13 +247,15 @@ Two options are included. Use one.
   repo so decisions persist between runs. The reviewer pulls before opening
   the app. It needs a `BELLHAVEN_TOKEN` repository secret.
 
-Either way the schedule only fills the queue. A person still approves every
-write.
+> [!NOTE]
+> Either way the schedule only fills the queue. A person still approves every
+> write.
 
 ## Judgment calls
 
-These are flagged in the app with a "GUESS" caveat so the reviewer looks
-twice.
+> [!WARNING]
+> These are flagged in the app with a "GUESS" caveat so the reviewer looks
+> twice before approving.
 
 * **Kettering.** Three CRM accounts share one address (under Harborview, under
   Cedar Trail, and with no parent), and none has revenue, contacts or a
