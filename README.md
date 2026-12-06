@@ -53,7 +53,7 @@ Built for the Clipboard Health analyst take-home.
 ## How it fits together
 
 ```mermaid
-flowchart LR
+flowchart TB
     W([Bellhaven website]):::src --> S[scraper.py]
     C([CRM REST API]):::src --> K[crm_client.py]
     S --> L[(data/locations.json)]
@@ -204,13 +204,13 @@ Every proposal moves through these states in `state/sync.db`:
 ```mermaid
 stateDiagram-v2
     direction LR
-    [*] --> pending: sync.py finds a change
-    pending --> applied: Approve, write succeeds
+    [*] --> pending: new change found
+    pending --> applied: Approve
     pending --> rejected: Reject
-    pending --> failed: Approve, CRM drifted or write errored
+    pending --> failed: drift or error
     failed --> applied: Retry
-    pending --> obsolete: a later run no longer produces it
-    obsolete --> pending: it comes back
+    pending --> obsolete: no longer produced
+    obsolete --> pending: produced again
     applied --> [*]
     rejected --> [*]
 ```
